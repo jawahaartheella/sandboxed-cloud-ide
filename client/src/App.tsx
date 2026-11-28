@@ -7,6 +7,7 @@ import { StatusBar } from './components/StatusBar';
 import type { FileNode, EditorTab } from './types/fileSystem';
 import { initialWorkspaceFiles } from './initialWorkspace';
 import { getLanguageFromFilename } from './utils/fileIcons';
+import { syncWorkspaceFiles } from './services/api';
 
 function findNodeById(nodes: FileNode[], id: string): FileNode | null {
   for (const node of nodes) {
@@ -181,9 +182,10 @@ export function App() {
     [activeTab]
   );
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     setIsSaving(true);
     localStorage.setItem('cloud_ide_workspace', JSON.stringify(files));
+    await syncWorkspaceFiles('default', files);
     setTabs((prev) => prev.map((tab) => ({ ...tab, isDirty: false })));
 
     setTimeout(() => {
