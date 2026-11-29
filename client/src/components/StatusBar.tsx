@@ -6,6 +6,7 @@ interface StatusBarProps {
   cursorLine: number;
   cursorColumn: number;
   activeFilePath?: string;
+  sandboxStatus?: string;
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
@@ -13,7 +14,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   cursorLine = 1,
   cursorColumn = 1,
   activeFilePath = '',
+  sandboxStatus = 'Standby',
 }) => {
+  const isRunning = sandboxStatus === 'Active' || sandboxStatus === 'Running';
+
   return (
     <footer className="ide-status-bar">
       <div className="status-left">
@@ -22,8 +26,11 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           <span>week1</span>
         </div>
         <div className="status-item sandbox-status" title="Docker Sandbox status">
-          <span className="status-dot standby" />
-          <span>Sandbox: Standby</span>
+          <span
+            className="status-dot"
+            style={{ backgroundColor: isRunning ? '#4ec9b0' : '#ffd700' }}
+          />
+          <span>Sandbox: {sandboxStatus}</span>
         </div>
         {activeFilePath && (
           <div className="status-item file-path-item" title={activeFilePath}>

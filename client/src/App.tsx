@@ -7,7 +7,7 @@ import { StatusBar } from './components/StatusBar';
 import type { FileNode, EditorTab } from './types/fileSystem';
 import { initialWorkspaceFiles } from './initialWorkspace';
 import { getLanguageFromFilename } from './utils/fileIcons';
-import { syncWorkspaceFiles } from './services/api';
+import { syncWorkspaceFiles, spawnContainer, executeInContainer } from './services/api';
 
 function findNodeById(nodes: FileNode[], id: string): FileNode | null {
   for (const node of nodes) {
@@ -111,6 +111,8 @@ export function App() {
   const [activeTabId, setActiveTabId] = useState<string | null>('index-ts');
   const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
   const [isSaving, setIsSaving] = useState(false);
+  const [sandboxStatus, setSandboxStatus] = useState('Standby');
+  const [activeContainerId, setActiveContainerId] = useState<string | null>(null);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) || null,
@@ -253,13 +255,43 @@ export function App() {
     setFiles((prev) => collapseAllFolders(prev));
   }, []);
 
+  const handleRunCode = useCallback(async () => {
+    setSandboxStatus('Starting...');
+    try {
+      let containerId = activeContainerId;
+      if (!containerId) {
+        const spawnRes = await spawnContainer('default', 'node:20-alpine');
+        if (spawnRes?.success) {
+          containerId = spawnRes.data.id;
+          setActiveContainerId(containerId);
+        }
+      }
+
+      if (containerId) {
+        setSandboxStatus('Active');
+        const filename = activeFile?.name || 'index.ts';
+        const isPython = filename.endsWith('.py');
+        const cmd = isPython ? ['python', filename] : ['node', filename];
+        const execRes = await executeInContainer(containerId, cmd);
+        if (execRes?.success) {
+          alert(`Sandbox Execution Result:\n\n${execRes.data.stdout || execRes.data.stderr}`);
+        }
+      } else {
+        setSandboxStatus('Standby');
+        alert('Could not connect to sandbox backend. Make sure the server is running on port 5000.');
+      }
+    } catch {
+      setSandboxStatus('Standby');
+    }
+  }, [activeContainerId, activeFile]);
+
   return (
     <div className="ide-container">
       <Header
         onSave={handleSave}
         isSaving={isSaving}
         hasUnsavedChanges={hasUnsavedChanges}
-        onRun={() => alert('Execution runner: Docker container orchestration scheduled in next module.')}
+        onRun={handleRunCode}
       />
 
       <div className="ide-main-body">
@@ -303,6 +335,7 @@ export function App() {
         cursorLine={cursorPos.line}
         cursorColumn={cursorPos.column}
         activeFilePath={activeFile?.path || ''}
+        sandboxStatus={sandboxStatus}
       />
     </div>
   );

@@ -4,6 +4,8 @@ import dotenv from 'dotenv';
 import { connectDB } from './config/db';
 import { workspaceRouter } from './routes/workspaceRoutes';
 import { templateRouter, seedTemplatesIfEmpty } from './routes/templateRoutes';
+import { containerRouter } from './routes/containerRoutes';
+import { containerManager } from './services/containerManager';
 
 dotenv.config();
 
@@ -18,15 +20,18 @@ app.get('/api/health', (_req: Request, res: Response) => {
     status: 'ok',
     timestamp: new Date().toISOString(),
     service: 'sandboxed-cloud-ide-server',
+    dockerAvailable: containerManager.isAvailable(),
   });
 });
 
 app.use('/api/workspaces', workspaceRouter);
 app.use('/api/templates', templateRouter);
+app.use('/api/containers', containerRouter);
 
 async function startServer() {
   await connectDB();
   await seedTemplatesIfEmpty();
+  await containerManager.initialize();
 
   app.listen(PORT, () => {
     console.log(`[Server] Cloud IDE Backend running on http://localhost:${PORT}`);
