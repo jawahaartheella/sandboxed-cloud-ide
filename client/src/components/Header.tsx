@@ -1,11 +1,13 @@
 import React from 'react';
-import { Play, Save, User, CheckCircle2 } from 'lucide-react';
+import { Play, Save, User, CheckCircle2, Terminal as TerminalIcon } from 'lucide-react';
 
 interface HeaderProps {
   onSave: () => void;
   isSaving?: boolean;
   hasUnsavedChanges?: boolean;
   onRun?: () => void;
+  onToggleTerminal?: () => void;
+  isTerminalOpen?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -13,6 +15,8 @@ export const Header: React.FC<HeaderProps> = ({
   isSaving = false,
   hasUnsavedChanges = false,
   onRun,
+  onToggleTerminal,
+  isTerminalOpen = false,
 }) => {
   return (
     <header className="ide-header">
@@ -27,7 +31,7 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           className="header-action-btn run-btn"
           onClick={onRun}
-          title="Run code in sandbox (Container setup scheduled)"
+          title="Run code in sandbox"
         >
           <Play size={14} className="fill-current" />
           <span>Run</span>
@@ -42,6 +46,17 @@ export const Header: React.FC<HeaderProps> = ({
           <Save size={14} />
           <span>{isSaving ? 'Saving...' : hasUnsavedChanges ? 'Save *' : 'Saved'}</span>
         </button>
+
+        {onToggleTerminal && (
+          <button
+            className={`header-action-btn terminal-toggle-btn ${isTerminalOpen ? 'active' : ''}`}
+            onClick={onToggleTerminal}
+            title="Toggle Integrated Terminal (`)"
+          >
+            <TerminalIcon size={14} />
+            <span>Terminal</span>
+          </button>
+        )}
       </div>
 
       <div className="header-right">

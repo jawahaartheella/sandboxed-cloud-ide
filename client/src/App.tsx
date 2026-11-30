@@ -2,6 +2,7 @@ import { useState, useCallback, useMemo } from 'react';
 import { FileTree } from './components/Sidebar/FileTree';
 import { TabBar } from './components/Editor/TabBar';
 import { CodeEditor } from './components/Editor/CodeEditor';
+import { TerminalPanel } from './components/Terminal/TerminalPanel';
 import { Header } from './components/Header';
 import { StatusBar } from './components/StatusBar';
 import type { FileNode, EditorTab } from './types/fileSystem';
@@ -113,6 +114,8 @@ export function App() {
   const [isSaving, setIsSaving] = useState(false);
   const [sandboxStatus, setSandboxStatus] = useState('Standby');
   const [activeContainerId, setActiveContainerId] = useState<string | null>(null);
+  const [isTerminalOpen, setIsTerminalOpen] = useState(true);
+  const [isTerminalMaximized, setIsTerminalMaximized] = useState(false);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) || null,
@@ -292,6 +295,8 @@ export function App() {
         isSaving={isSaving}
         hasUnsavedChanges={hasUnsavedChanges}
         onRun={handleRunCode}
+        onToggleTerminal={() => setIsTerminalOpen((prev) => !prev)}
+        isTerminalOpen={isTerminalOpen}
       />
 
       <div className="ide-main-body">
@@ -327,6 +332,13 @@ export function App() {
               onCursorChange={(line, column) => setCursorPos({ line, column })}
             />
           </div>
+
+          <TerminalPanel
+            isOpen={isTerminalOpen}
+            isMaximized={isTerminalMaximized}
+            onToggleMaximize={() => setIsTerminalMaximized((prev) => !prev)}
+            onClose={() => setIsTerminalOpen(false)}
+          />
         </main>
       </div>
 
