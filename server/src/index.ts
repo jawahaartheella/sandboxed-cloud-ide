@@ -1,3 +1,4 @@
+import http from 'http';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -6,6 +7,8 @@ import { workspaceRouter } from './routes/workspaceRoutes';
 import { templateRouter, seedTemplatesIfEmpty } from './routes/templateRoutes';
 import { containerRouter } from './routes/containerRoutes';
 import { containerManager } from './services/containerManager';
+import { ptyManager } from './services/ptyManager';
+import { setupTerminalWebSocket } from './websockets/terminalGateway';
 
 dotenv.config();
 
@@ -21,6 +24,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     timestamp: new Date().toISOString(),
     service: 'sandboxed-cloud-ide-server',
     dockerAvailable: containerManager.isAvailable(),
+    activeTerminalSessions: ptyManager.getActiveCount(),
   });
 });
 
@@ -33,9 +37,20 @@ async function startServer() {
   await seedTemplatesIfEmpty();
   await containerManager.initialize();
 
-  app.listen(PORT, () => {
+  const server = http.createServer(app);
+  setupTerminalWebSocket(server);
+
+  server.listen(PORT, () => {
     console.log(`[Server] Cloud IDE Backend running on http://localhost:${PORT}`);
   });
+
+  const shutdown = () => {
+    ptyManager.cleanupAll();
+    server.close(() => process.exit(0));
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
 startServer();
