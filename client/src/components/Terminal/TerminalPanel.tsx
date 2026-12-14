@@ -1,27 +1,139 @@
-import React, { useEffect, useRef, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { Terminal as TerminalIcon, Trash2, Maximize2, Minimize2, X } from 'lucide-react';
+import { Terminal as TerminalIcon, Trash2, Maximize2, Minimize2, X, RotateCw } from 'lucide-react';
 
 interface TerminalPanelProps {
   isOpen: boolean;
   isMaximized: boolean;
+  workspaceId?: string;
+  containerId?: string | null;
   onToggleMaximize: () => void;
   onClose: () => void;
+}
+
+type ConnectionStatus = 'connecting' | 'connected' | 'disconnected';
+
+interface TerminalServerMessage {
+  type: 'connected' | 'output' | 'exit' | 'error' | 'pong';
+  sessionId?: string;
+  shell?: string;
+  data?: string;
+  exitCode?: number;
+  message?: string;
 }
 
 export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   isOpen,
   isMaximized,
+  workspaceId = 'default',
+  containerId = null,
   onToggleMaximize,
   onClose,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const dataDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  const connectedContainerRef = useRef<string | null>(null);
 
-  const initTerminal = useCallback(() => {
+  const [status, setStatus] = useState<ConnectionStatus>('disconnected');
+  const [shellName, setShellName] = useState<string>('shell');
+
+  const connectWebSocket = useCallback(() => {
+    const term = terminalRef.current;
+    if (!term) return;
+
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+
+    if (dataDisposableRef.current) {
+      dataDisposableRef.current.dispose();
+      dataDisposableRef.current = null;
+    }
+
+    setStatus('connecting');
+
+    const params = new URLSearchParams({
+      workspaceId,
+      cols: String(term.cols || 80),
+      rows: String(term.rows || 24),
+    });
+
+    if (containerId && !containerId.startsWith('sim-')) {
+      params.set('containerId', containerId);
+      connectedContainerRef.current = containerId;
+    } else {
+      connectedContainerRef.current = null;
+    }
+
+    const wsUrl = `ws://localhost:5000/ws/terminal?${params.toString()}`;
+    const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+
+    let didConnect = false;
+
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data) as TerminalServerMessage;
+
+        if (msg.type === 'connected') {
+          didConnect = true;
+          setStatus('connected');
+          if (msg.shell) {
+            const shortName = msg.shell.split(/[\\/]/).pop() || msg.shell;
+            setShellName(shortName);
+          }
+
+          if (dataDisposableRef.current) {
+            dataDisposableRef.current.dispose();
+          }
+
+          dataDisposableRef.current = term.onData((data) => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'input', data }));
+            }
+          });
+
+          term.focus();
+        } else if (msg.type === 'output' && typeof msg.data === 'string') {
+          term.write(msg.data);
+        } else if (msg.type === 'exit') {
+          setStatus('disconnected');
+          term.writeln(`\r\n\x1b[33m[Process exited with code ${msg.exitCode ?? 0}]\x1b[0m`);
+        } else if (msg.type === 'error') {
+          setStatus('disconnected');
+          term.writeln(`\r\n\x1b[31m[Terminal error: ${msg.message || 'Unknown error'}]\x1b[0m`);
+        }
+      } catch {
+        term.write(String(event.data));
+      }
+    };
+
+    ws.onerror = () => {
+      if (wsRef.current === ws && !didConnect) {
+        term.writeln('\r\n\x1b[33mUnable to connect to terminal backend (ws://localhost:5000/ws/terminal).\x1b[0m');
+        term.writeln('\x1b[90mStart the backend server and click Reconnect.\x1b[0m');
+      }
+    };
+
+    ws.onclose = () => {
+      if (dataDisposableRef.current) {
+        dataDisposableRef.current.dispose();
+        dataDisposableRef.current = null;
+      }
+      if (wsRef.current === ws) {
+        setStatus('disconnected');
+        wsRef.current = null;
+      }
+    };
+  }, [workspaceId, containerId]);
+
+  useEffect(() => {
     if (!containerRef.current || terminalRef.current) return;
 
     const term = new Terminal({
@@ -58,58 +170,42 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
     term.loadAddon(fitAddon);
     term.open(containerRef.current);
 
-    setTimeout(() => {
-      try {
-        fitAddon.fit();
-      } catch {}
-    }, 50);
-
     terminalRef.current = term;
     fitAddonRef.current = fitAddon;
 
-    term.writeln('\x1b[1;36mCloud IDE Sandboxed Terminal\x1b[0m [v1.0.0]');
-    term.writeln('\x1b[90mSession ready. Live WebSocket PTY binding scheduled in Task 2.\x1b[0m');
-    term.write('\r\n\x1b[1;32msandbox@cloud-ide\x1b[0m:\x1b[1;34m/workspace\x1b[0m$ ');
+    const timer = setTimeout(() => {
+      try {
+        fitAddon.fit();
+      } catch {}
+      connectWebSocket();
+    }, 50);
 
-    let currentLine = '';
-    term.onData((data) => {
-      const code = data.charCodeAt(0);
-
-      if (code === 13) {
-        term.write('\r\n');
-        const trimmed = currentLine.trim();
-        if (trimmed === 'clear') {
-          term.clear();
-        } else if (trimmed === 'help') {
-          term.writeln('\x1b[33mAvailable commands (Local preview):\x1b[0m clear, help, ls, pwd, whoami');
-        } else if (trimmed === 'ls') {
-          term.writeln('package.json  src/  README.md');
-        } else if (trimmed === 'pwd') {
-          term.writeln('/workspace');
-        } else if (trimmed === 'whoami') {
-          term.writeln('sandbox');
-        } else if (trimmed.length > 0) {
-          term.writeln(`bash: ${trimmed}: command will stream via node-pty in Task 2`);
-        }
-        currentLine = '';
-        term.write('\x1b[1;32msandbox@cloud-ide\x1b[0m:\x1b[1;34m/workspace\x1b[0m$ ');
-      } else if (code === 127 || code === 8) {
-        if (currentLine.length > 0) {
-          currentLine = currentLine.slice(0, -1);
-          term.write('\b \b');
-        }
-      } else if (code >= 32) {
-        currentLine += data;
-        term.write(data);
+    return () => {
+      clearTimeout(timer);
+      if (dataDisposableRef.current) {
+        dataDisposableRef.current.dispose();
+        dataDisposableRef.current = null;
       }
-    });
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      term.dispose();
+      terminalRef.current = null;
+      fitAddonRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
-    if (isOpen) {
-      initTerminal();
+    if (
+      containerId &&
+      !containerId.startsWith('sim-') &&
+      containerId !== connectedContainerRef.current &&
+      terminalRef.current
+    ) {
+      connectWebSocket();
     }
-  }, [isOpen, initTerminal]);
+  }, [containerId, connectWebSocket]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -129,6 +225,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
       setTimeout(() => {
         try {
           fitAddonRef.current?.fit();
+          terminalRef.current?.focus();
         } catch {}
       }, 100);
     }
@@ -137,24 +234,37 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   const handleClear = () => {
     if (terminalRef.current) {
       terminalRef.current.clear();
-      terminalRef.current.write('\x1b[1;32msandbox@cloud-ide\x1b[0m:\x1b[1;34m/workspace\x1b[0m$ ');
+      terminalRef.current.focus();
     }
   };
 
-  if (!isOpen) return null;
-
   return (
-    <section className={`terminal-dock ${isMaximized ? 'maximized' : ''}`} aria-label="Integrated Terminal">
+    <section
+      className={`terminal-dock ${isMaximized ? 'maximized' : ''}`}
+      style={{ display: isOpen ? 'flex' : 'none' }}
+      aria-label="Integrated Terminal"
+    >
       <div className="terminal-header">
         <div className="terminal-tabs">
           <div className="terminal-tab active">
             <TerminalIcon size={13} style={{ color: '#4ec9b0' }} />
-            <span>bash</span>
-            <span className="terminal-tag">node:20</span>
+            <span>{shellName}</span>
+            <span className={`terminal-status-badge ${status}`}>
+              <span className="terminal-status-dot" />
+              {status === 'connected' ? 'Connected' : status === 'connecting' ? 'Connecting...' : 'Disconnected'}
+            </span>
           </div>
         </div>
 
         <div className="terminal-controls">
+          <button
+            className="terminal-ctrl-btn"
+            onClick={connectWebSocket}
+            title="Reconnect Terminal Session"
+            aria-label="Reconnect Terminal Session"
+          >
+            <RotateCw size={13} />
+          </button>
           <button
             className="terminal-ctrl-btn"
             onClick={handleClear}

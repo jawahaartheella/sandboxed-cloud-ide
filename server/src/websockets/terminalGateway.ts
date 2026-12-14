@@ -87,11 +87,14 @@ export function setupTerminalWebSocket(server: HttpServer): WebSocketServer {
       }
     });
 
-    ws.on('close', () => {
+    const cleanup = () => {
       dataDisposable.dispose();
       exitDisposable.dispose();
       ptyManager.destroySession(sessionId);
-    });
+    };
+
+    ws.on('close', cleanup);
+    ws.on('error', cleanup);
   });
 
   console.log('[WebSocket] Terminal gateway mounted at /ws/terminal');

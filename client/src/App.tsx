@@ -336,6 +336,8 @@ export function App() {
           <TerminalPanel
             isOpen={isTerminalOpen}
             isMaximized={isTerminalMaximized}
+            workspaceId="default"
+            containerId={activeContainerId}
             onToggleMaximize={() => setIsTerminalMaximized((prev) => !prev)}
             onClose={() => setIsTerminalOpen(false)}
           />
