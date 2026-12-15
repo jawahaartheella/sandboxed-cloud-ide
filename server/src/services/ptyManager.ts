@@ -95,8 +95,8 @@ class PtyManager {
     const session = this.sessions.get(sessionId);
     if (!session) return false;
 
-    const safeCols = Math.max(1, Math.floor(cols));
-    const safeRows = Math.max(1, Math.floor(rows));
+    const safeCols = Math.min(500, Math.max(10, Math.floor(cols)));
+    const safeRows = Math.min(200, Math.max(4, Math.floor(rows)));
     session.ptyProcess.resize(safeCols, safeRows);
     return true;
   }

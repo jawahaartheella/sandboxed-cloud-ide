@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { containerManager } from '../services/containerManager';
+import { runSecurityAudit } from '../config/sandboxSecurity';
 
 export const containerRouter = Router();
 
@@ -8,6 +9,15 @@ containerRouter.get('/health', (_req: Request, res: Response) => {
     success: true,
     dockerAvailable: containerManager.isAvailable(),
     mode: containerManager.isAvailable() ? 'docker' : 'simulated',
+  });
+});
+
+containerRouter.get('/security/audit', (_req: Request, res: Response) => {
+  const report = runSecurityAudit();
+  res.json({
+    success: true,
+    dockerAvailable: containerManager.isAvailable(),
+    data: report,
   });
 });
 

@@ -37,10 +37,26 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   const fitAddonRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const dataDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  const resizeDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const connectedContainerRef = useRef<string | null>(null);
 
   const [status, setStatus] = useState<ConnectionStatus>('disconnected');
   const [shellName, setShellName] = useState<string>('shell');
+
+  const syncTerminalSize = useCallback(() => {
+    const term = terminalRef.current;
+    const fitAddon = fitAddonRef.current;
+    const ws = wsRef.current;
+
+    if (!term || !fitAddon || !isOpen) return;
+
+    try {
+      fitAddon.fit();
+      if (ws && ws.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
+        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+      }
+    } catch {}
+  }, [isOpen]);
 
   const connectWebSocket = useCallback(() => {
     const term = terminalRef.current;
@@ -54,6 +70,11 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
     if (dataDisposableRef.current) {
       dataDisposableRef.current.dispose();
       dataDisposableRef.current = null;
+    }
+
+    if (resizeDisposableRef.current) {
+      resizeDisposableRef.current.dispose();
+      resizeDisposableRef.current = null;
     }
 
     setStatus('connecting');
@@ -92,12 +113,28 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
           if (dataDisposableRef.current) {
             dataDisposableRef.current.dispose();
           }
+          if (resizeDisposableRef.current) {
+            resizeDisposableRef.current.dispose();
+          }
 
           dataDisposableRef.current = term.onData((data) => {
             if (ws.readyState === WebSocket.OPEN) {
               ws.send(JSON.stringify({ type: 'input', data }));
             }
           });
+
+          resizeDisposableRef.current = term.onResize(({ cols, rows }) => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'resize', cols, rows }));
+            }
+          });
+
+          try {
+            fitAddonRef.current?.fit();
+            if (term.cols > 0 && term.rows > 0) {
+              ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+            }
+          } catch {}
 
           term.focus();
         } else if (msg.type === 'output' && typeof msg.data === 'string') {
@@ -125,6 +162,10 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
       if (dataDisposableRef.current) {
         dataDisposableRef.current.dispose();
         dataDisposableRef.current = null;
+      }
+      if (resizeDisposableRef.current) {
+        resizeDisposableRef.current.dispose();
+        resizeDisposableRef.current = null;
       }
       if (wsRef.current === ws) {
         setStatus('disconnected');
@@ -186,6 +227,10 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
         dataDisposableRef.current.dispose();
         dataDisposableRef.current = null;
       }
+      if (resizeDisposableRef.current) {
+        resizeDisposableRef.current.dispose();
+        resizeDisposableRef.current = null;
+      }
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
@@ -208,28 +253,35 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   }, [containerId, connectWebSocket]);
 
   useEffect(() => {
+    const element = containerRef.current;
+    if (!element || !isOpen) return;
+
     const handleResize = () => {
-      if (fitAddonRef.current && isOpen) {
-        try {
-          fitAddonRef.current.fit();
-        } catch {}
-      }
+      syncTerminalSize();
     };
 
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [isOpen]);
+
+    const observer = new ResizeObserver(() => {
+      requestAnimationFrame(syncTerminalSize);
+    });
+    observer.observe(element);
+
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      observer.disconnect();
+    };
+  }, [isOpen, syncTerminalSize]);
 
   useEffect(() => {
-    if (fitAddonRef.current && isOpen) {
-      setTimeout(() => {
-        try {
-          fitAddonRef.current?.fit();
-          terminalRef.current?.focus();
-        } catch {}
-      }, 100);
+    if (isOpen) {
+      const timer = setTimeout(() => {
+        syncTerminalSize();
+        terminalRef.current?.focus();
+      }, 160);
+      return () => clearTimeout(timer);
     }
-  }, [isMaximized, isOpen]);
+  }, [isMaximized, isOpen, syncTerminalSize]);
 
   const handleClear = () => {
     if (terminalRef.current) {

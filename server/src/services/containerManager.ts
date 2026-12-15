@@ -1,5 +1,10 @@
 import Docker from 'dockerode';
 import { Writable } from 'stream';
+import {
+  buildHardenedHostConfig,
+  getSandboxLimits,
+  type SandboxResourceLimits,
+} from '../config/sandboxSecurity';
 
 export interface ContainerInfo {
   id: string;
@@ -7,6 +12,7 @@ export interface ContainerInfo {
   image: string;
   status: 'created' | 'running' | 'stopped' | 'failed';
   mode: 'docker' | 'simulated';
+  limits: SandboxResourceLimits;
   createdAt: string;
 }
 
@@ -42,6 +48,7 @@ class ContainerLifecycleManager {
 
   async spawnWorkspaceContainer(workspaceId: string, image = 'node:20-alpine'): Promise<ContainerInfo> {
     const timestamp = new Date().toISOString();
+    const limits = getSandboxLimits();
 
     if (!this.isDockerAvailable) {
       const mockId = `sim-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -51,6 +58,7 @@ class ContainerLifecycleManager {
         image,
         status: 'running',
         mode: 'simulated',
+        limits,
         createdAt: timestamp,
       };
       this.simulatedContainers.set(mockId, info);
@@ -58,21 +66,21 @@ class ContainerLifecycleManager {
     }
 
     try {
+      const hostConfig = buildHardenedHostConfig();
+
       const container = (await this.docker.createContainer({
         Image: image,
         Cmd: ['/bin/sh'],
         Tty: true,
         OpenStdin: true,
         WorkingDir: '/workspace',
+        User: '1000:1000',
         Labels: {
           'cloud-ide.managed': 'true',
           'cloud-ide.workspace': workspaceId,
+          'cloud-ide.seccomp': limits.seccompEnabled ? 'enforced' : 'default',
         },
-        HostConfig: {
-          Memory: 512 * 1024 * 1024,
-          NanoCpus: 1000000000,
-          AutoRemove: false,
-        },
+        HostConfig: hostConfig,
       })) as Docker.Container;
 
       await container.start();
@@ -83,6 +91,7 @@ class ContainerLifecycleManager {
         image,
         status: 'running',
         mode: 'docker',
+        limits,
         createdAt: timestamp,
       };
     } catch (error) {
