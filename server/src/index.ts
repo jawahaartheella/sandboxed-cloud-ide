@@ -6,9 +6,11 @@ import { connectDB } from './config/db';
 import { workspaceRouter } from './routes/workspaceRoutes';
 import { templateRouter, seedTemplatesIfEmpty } from './routes/templateRoutes';
 import { containerRouter } from './routes/containerRoutes';
+import { runnerRouter } from './routes/runnerRoutes';
 import { containerManager } from './services/containerManager';
 import { ptyManager } from './services/ptyManager';
-import { setupTerminalWebSocket } from './websockets/terminalGateway';
+import { createTerminalWebSocketServer } from './websockets/terminalGateway';
+import { createLspWebSocketServer } from './websockets/lspGateway';
 
 dotenv.config();
 
@@ -16,7 +18,7 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
@@ -31,14 +33,34 @@ app.get('/api/health', (_req: Request, res: Response) => {
 app.use('/api/workspaces', workspaceRouter);
 app.use('/api/templates', templateRouter);
 app.use('/api/containers', containerRouter);
+app.use('/api/runner', runnerRouter);
 
 async function startServer() {
-  await connectDB();
-  await seedTemplatesIfEmpty();
+  const dbConnected = await connectDB();
+  if (dbConnected) {
+    await seedTemplatesIfEmpty();
+  }
   await containerManager.initialize();
 
   const server = http.createServer(app);
-  setupTerminalWebSocket(server);
+  const terminalWss = createTerminalWebSocketServer();
+  const lspWss = createLspWebSocketServer();
+
+  server.on('upgrade', (request, socket, head) => {
+    const pathname = new URL(request.url || '/', 'http://localhost').pathname;
+
+    if (pathname === '/ws/terminal') {
+      terminalWss.handleUpgrade(request, socket, head, (ws) => {
+        terminalWss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/ws/lsp') {
+      lspWss.handleUpgrade(request, socket, head, (ws) => {
+        lspWss.emit('connection', ws, request);
+      });
+    } else {
+      socket.destroy();
+    }
+  });
 
   server.listen(PORT, () => {
     console.log(`[Server] Cloud IDE Backend running on http://localhost:${PORT}`);

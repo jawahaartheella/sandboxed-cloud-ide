@@ -2,11 +2,25 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { Terminal as TerminalIcon, Trash2, Maximize2, Minimize2, X, RotateCw } from 'lucide-react';
+import { Terminal as TerminalIcon, FileOutput, Trash2, Maximize2, Minimize2, X, RotateCw } from 'lucide-react';
+
+export interface OutputLogLine {
+  id: string;
+  stream: 'stdout' | 'stderr' | 'info';
+  text: string;
+}
+
+export type DockTab = 'terminal' | 'output';
 
 interface TerminalPanelProps {
   isOpen: boolean;
   isMaximized: boolean;
+  activeDockTab: DockTab;
+  onSelectDockTab: (tab: DockTab) => void;
+  outputLines: OutputLogLine[];
+  isRunningScript?: boolean;
+  lastRunDurationMs?: number | null;
+  onClearOutput?: () => void;
   workspaceId?: string;
   containerId?: string | null;
   onToggleMaximize: () => void;
@@ -27,12 +41,19 @@ interface TerminalServerMessage {
 export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   isOpen,
   isMaximized,
+  activeDockTab,
+  onSelectDockTab,
+  outputLines,
+  isRunningScript = false,
+  lastRunDurationMs = null,
+  onClearOutput,
   workspaceId = 'default',
   containerId = null,
   onToggleMaximize,
   onClose,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const outputEndRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -48,15 +69,17 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
     const fitAddon = fitAddonRef.current;
     const ws = wsRef.current;
 
-    if (!term || !fitAddon || !isOpen) return;
+    if (!term || !fitAddon || !isOpen || activeDockTab !== 'terminal') return;
 
     try {
       fitAddon.fit();
       if (ws && ws.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
         ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
       }
-    } catch {}
-  }, [isOpen]);
+    } catch {
+      return;
+    }
+  }, [isOpen, activeDockTab]);
 
   const connectWebSocket = useCallback(() => {
     const term = terminalRef.current;
@@ -134,7 +157,9 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
             if (term.cols > 0 && term.rows > 0) {
               ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
             }
-          } catch {}
+          } catch {
+            return;
+          }
 
           term.focus();
         } else if (msg.type === 'output' && typeof msg.data === 'string') {
@@ -173,6 +198,11 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
       }
     };
   }, [workspaceId, containerId]);
+
+  const connectWebSocketRef = useRef(connectWebSocket);
+  useEffect(() => {
+    connectWebSocketRef.current = connectWebSocket;
+  }, [connectWebSocket]);
 
   useEffect(() => {
     if (!containerRef.current || terminalRef.current) return;
@@ -217,8 +247,10 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
     const timer = setTimeout(() => {
       try {
         fitAddon.fit();
-      } catch {}
-      connectWebSocket();
+      } catch {
+        // ignore initial fit timing error
+      }
+      connectWebSocketRef.current();
     }, 50);
 
     return () => {
@@ -274,16 +306,26 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   }, [isOpen, syncTerminalSize]);
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && activeDockTab === 'terminal') {
       const timer = setTimeout(() => {
         syncTerminalSize();
         terminalRef.current?.focus();
       }, 160);
       return () => clearTimeout(timer);
     }
-  }, [isMaximized, isOpen, syncTerminalSize]);
+  }, [isMaximized, isOpen, activeDockTab, syncTerminalSize]);
+
+  useEffect(() => {
+    if (activeDockTab === 'output') {
+      outputEndRef.current?.scrollIntoView({ behavior: 'auto' });
+    }
+  }, [outputLines, activeDockTab]);
 
   const handleClear = () => {
+    if (activeDockTab === 'output') {
+      onClearOutput?.();
+      return;
+    }
     if (terminalRef.current) {
       terminalRef.current.clear();
       terminalRef.current.focus();
@@ -294,34 +336,52 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
     <section
       className={`terminal-dock ${isMaximized ? 'maximized' : ''}`}
       style={{ display: isOpen ? 'flex' : 'none' }}
-      aria-label="Integrated Terminal"
+      aria-label="Integrated Terminal and Output"
     >
       <div className="terminal-header">
         <div className="terminal-tabs">
-          <div className="terminal-tab active">
+          <button
+            className={`terminal-tab ${activeDockTab === 'terminal' ? 'active' : ''}`}
+            onClick={() => onSelectDockTab('terminal')}
+          >
             <TerminalIcon size={13} style={{ color: '#4ec9b0' }} />
             <span>{shellName}</span>
             <span className={`terminal-status-badge ${status}`}>
               <span className="terminal-status-dot" />
               {status === 'connected' ? 'Connected' : status === 'connecting' ? 'Connecting...' : 'Disconnected'}
             </span>
-          </div>
+          </button>
+
+          <button
+            className={`terminal-tab ${activeDockTab === 'output' ? 'active' : ''}`}
+            onClick={() => onSelectDockTab('output')}
+          >
+            <FileOutput size={13} style={{ color: '#569cd6' }} />
+            <span>Output</span>
+            {isRunningScript ? (
+              <span className="terminal-tag">Running...</span>
+            ) : lastRunDurationMs !== null ? (
+              <span className="terminal-tag">{lastRunDurationMs}ms</span>
+            ) : null}
+          </button>
         </div>
 
         <div className="terminal-controls">
-          <button
-            className="terminal-ctrl-btn"
-            onClick={connectWebSocket}
-            title="Reconnect Terminal Session"
-            aria-label="Reconnect Terminal Session"
-          >
-            <RotateCw size={13} />
-          </button>
+          {activeDockTab === 'terminal' && (
+            <button
+              className="terminal-ctrl-btn"
+              onClick={connectWebSocket}
+              title="Reconnect Terminal Session"
+              aria-label="Reconnect Terminal Session"
+            >
+              <RotateCw size={13} />
+            </button>
+          )}
           <button
             className="terminal-ctrl-btn"
             onClick={handleClear}
-            title="Clear Terminal"
-            aria-label="Clear Terminal"
+            title={activeDockTab === 'output' ? 'Clear Output' : 'Clear Terminal'}
+            aria-label="Clear"
           >
             <Trash2 size={13} />
           </button>
@@ -336,15 +396,36 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
           <button
             className="terminal-ctrl-btn"
             onClick={onClose}
-            title="Close Terminal Panel"
-            aria-label="Close Terminal Panel"
+            title="Close Panel"
+            aria-label="Close Panel"
           >
             <X size={13} />
           </button>
         </div>
       </div>
 
-      <div className="terminal-canvas-wrapper" ref={containerRef} />
+      <div
+        className="terminal-canvas-wrapper"
+        ref={containerRef}
+        style={{ display: activeDockTab === 'terminal' ? 'block' : 'none' }}
+      />
+
+      {activeDockTab === 'output' && (
+        <div className="output-log-viewer">
+          {outputLines.length === 0 ? (
+            <div className="output-empty-notice">
+              Click Run to compile and stream project execution logs.
+            </div>
+          ) : (
+            outputLines.map((line) => (
+              <pre key={line.id} className={`output-line ${line.stream}`}>
+                {line.text}
+              </pre>
+            ))
+          )}
+          <div ref={outputEndRef} />
+        </div>
+      )}
     </section>
   );
 };

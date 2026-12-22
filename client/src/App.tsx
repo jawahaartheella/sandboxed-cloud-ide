@@ -1,14 +1,15 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { FileTree } from './components/Sidebar/FileTree';
 import { TabBar } from './components/Editor/TabBar';
 import { CodeEditor } from './components/Editor/CodeEditor';
-import { TerminalPanel } from './components/Terminal/TerminalPanel';
+import { TerminalPanel, type DockTab, type OutputLogLine } from './components/Terminal/TerminalPanel';
 import { Header } from './components/Header';
 import { StatusBar } from './components/StatusBar';
 import type { FileNode, EditorTab } from './types/fileSystem';
 import { initialWorkspaceFiles } from './initialWorkspace';
 import { getLanguageFromFilename } from './utils/fileIcons';
-import { syncWorkspaceFiles, spawnContainer, executeInContainer } from './services/api';
+import { checkServerHealth, runWorkspaceStream } from './services/api';
+import { runInBrowserSandbox } from './services/browserRunner';
 
 function findNodeById(nodes: FileNode[], id: string): FileNode | null {
   for (const node of nodes) {
@@ -19,6 +20,18 @@ function findNodeById(nodes: FileNode[], id: string): FileNode | null {
     }
   }
   return null;
+}
+
+function collectSubtreeIds(node: FileNode): Set<string> {
+  const ids = new Set<string>([node.id]);
+  if (node.children) {
+    for (const child of node.children) {
+      for (const id of collectSubtreeIds(child)) {
+        ids.add(id);
+      }
+    }
+  }
+  return ids;
 }
 
 function updateNodeContent(nodes: FileNode[], fileId: string, newContent: string): FileNode[] {
@@ -98,24 +111,70 @@ export function App() {
     return initialWorkspaceFiles;
   });
 
-  const [tabs, setTabs] = useState<EditorTab[]>([
-    {
-      id: 'index-ts',
-      fileId: 'index-ts',
-      name: 'index.ts',
-      path: '/src/index.ts',
-      language: 'typescript',
-      isDirty: false,
-    },
-  ]);
+  const [tabs, setTabs] = useState<EditorTab[]>(() => {
+    const savedTabs = localStorage.getItem('cloud_ide_tabs');
+    if (savedTabs !== null) {
+      try {
+        const parsed = JSON.parse(savedTabs) as EditorTab[];
+        return parsed
+          .filter((t) => findNodeById(files, t.fileId))
+          .map((t) => ({ ...t, isDirty: false }));
+      } catch {
+        return [];
+      }
+    }
+    return [
+      {
+        id: 'index-ts',
+        fileId: 'index-ts',
+        name: 'index.ts',
+        path: '/src/index.ts',
+        language: 'typescript',
+        isDirty: false,
+      },
+    ];
+  });
 
-  const [activeTabId, setActiveTabId] = useState<string | null>('index-ts');
+  const [activeTabId, setActiveTabId] = useState<string | null>(() => {
+    const savedActive = localStorage.getItem('cloud_ide_active_tab');
+    if (savedActive !== null) {
+      if (!savedActive) return null;
+      return tabs.some((t) => t.id === savedActive) ? savedActive : (tabs[0]?.id ?? null);
+    }
+    return tabs[0]?.id ?? null;
+  });
+
   const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
   const [isSaving, setIsSaving] = useState(false);
+  const [serverOnline, setServerOnline] = useState(false);
   const [sandboxStatus, setSandboxStatus] = useState('Standby');
-  const [activeContainerId, setActiveContainerId] = useState<string | null>(null);
   const [isTerminalOpen, setIsTerminalOpen] = useState(true);
   const [isTerminalMaximized, setIsTerminalMaximized] = useState(false);
+  const [activeDockTab, setActiveDockTab] = useState<DockTab>('terminal');
+  const [outputLines, setOutputLines] = useState<OutputLogLine[]>([]);
+  const [isRunningScript, setIsRunningScript] = useState(false);
+  const [lastRunDurationMs, setLastRunDurationMs] = useState<number | null>(null);
+
+  const filesRef = useRef(files);
+  const tabsRef = useRef(tabs);
+
+  useEffect(() => {
+    filesRef.current = files;
+    tabsRef.current = tabs;
+  }, [files, tabs]);
+
+  useEffect(() => {
+    checkServerHealth().then(setServerOnline);
+  }, []);
+
+  useEffect(() => {
+    const serializableTabs = tabs.map((tab) => ({ ...tab, isDirty: false }));
+    localStorage.setItem('cloud_ide_tabs', JSON.stringify(serializableTabs));
+  }, [tabs]);
+
+  useEffect(() => {
+    localStorage.setItem('cloud_ide_active_tab', activeTabId ?? '');
+  }, [activeTabId]);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) || null,
@@ -150,29 +209,40 @@ export function App() {
     setActiveTabId(file.id);
   }, []);
 
+  const handleSave = useCallback(() => {
+    setIsSaving(true);
+    const latestFiles = filesRef.current;
+    localStorage.setItem('cloud_ide_workspace', JSON.stringify(latestFiles));
+    setTabs((prev) => prev.map((tab) => ({ ...tab, isDirty: false })));
+
+    setTimeout(() => {
+      setIsSaving(false);
+    }, 300);
+  }, []);
+
   const handleCloseTab = useCallback(
     (tabId: string, e: React.MouseEvent) => {
       e.stopPropagation();
 
-      setTabs((prevTabs) => {
-        const tabToClose = prevTabs.find((t) => t.id === tabId);
-        if (tabToClose?.isDirty) {
-          const discard = confirm(`Save changes to ${tabToClose.name} before closing?`);
-          if (discard) handleSave();
+      const currentTabs = tabsRef.current;
+      const tabToClose = currentTabs.find((t) => t.id === tabId);
+      if (tabToClose?.isDirty) {
+        const shouldSave = confirm(`Save changes to ${tabToClose.name} before closing?`);
+        if (shouldSave) {
+          handleSave();
         }
+      }
 
-        const remaining = prevTabs.filter((t) => t.id !== tabId);
+      const remaining = currentTabs.filter((t) => t.id !== tabId);
+      setTabs(remaining);
 
-        if (activeTabId === tabId) {
-          const index = prevTabs.findIndex((t) => t.id === tabId);
-          const nextTab = remaining[index] || remaining[index - 1] || null;
-          setActiveTabId(nextTab ? nextTab.id : null);
-        }
-
-        return remaining;
-      });
+      if (activeTabId === tabId) {
+        const index = currentTabs.findIndex((t) => t.id === tabId);
+        const nextTab = remaining[index] || remaining[index - 1] || null;
+        setActiveTabId(nextTab ? nextTab.id : null);
+      }
     },
-    [activeTabId]
+    [activeTabId, handleSave]
   );
 
   const handleCodeChange = useCallback(
@@ -187,20 +257,9 @@ export function App() {
     [activeTab]
   );
 
-  const handleSave = useCallback(async () => {
-    setIsSaving(true);
-    localStorage.setItem('cloud_ide_workspace', JSON.stringify(files));
-    await syncWorkspaceFiles('default', files);
-    setTabs((prev) => prev.map((tab) => ({ ...tab, isDirty: false })));
-
-    setTimeout(() => {
-      setIsSaving(false);
-    }, 300);
-  }, [files]);
-
   const handleCreateFile = useCallback(
     (name: string, parentFolderId: string | null) => {
-      const parentNode = parentFolderId ? findNodeById(files, parentFolderId) : null;
+      const parentNode = parentFolderId ? findNodeById(filesRef.current, parentFolderId) : null;
       const parentPath = parentNode ? parentNode.path : '';
       const fullPath = `${parentPath}/${name}`.replace(/\/+/g, '/');
 
@@ -213,39 +272,48 @@ export function App() {
         content: `// ${name}\n`,
       };
 
-      setFiles((prev) => insertNode(prev, parentFolderId, newFile));
+      const nextFiles = insertNode(filesRef.current, parentFolderId, newFile);
+      setFiles(nextFiles);
+      localStorage.setItem('cloud_ide_workspace', JSON.stringify(nextFiles));
       handleSelectFile(newFile);
     },
-    [files, handleSelectFile]
+    [handleSelectFile]
   );
 
-  const handleCreateFolder = useCallback(
-    (name: string, parentFolderId: string | null) => {
-      const parentNode = parentFolderId ? findNodeById(files, parentFolderId) : null;
-      const parentPath = parentNode ? parentNode.path : '';
-      const fullPath = `${parentPath}/${name}`.replace(/\/+/g, '/');
+  const handleCreateFolder = useCallback((name: string, parentFolderId: string | null) => {
+    const parentNode = parentFolderId ? findNodeById(filesRef.current, parentFolderId) : null;
+    const parentPath = parentNode ? parentNode.path : '';
+    const fullPath = `${parentPath}/${name}`.replace(/\/+/g, '/');
 
-      const newFolder: FileNode = {
-        id: `folder-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        name,
-        path: fullPath,
-        type: 'folder',
-        isExpanded: true,
-        children: [],
-      };
+    const newFolder: FileNode = {
+      id: `folder-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      name,
+      path: fullPath,
+      type: 'folder',
+      isExpanded: true,
+      children: [],
+    };
 
-      setFiles((prev) => insertNode(prev, parentFolderId, newFolder));
-    },
-    [files]
-  );
+    const nextFiles = insertNode(filesRef.current, parentFolderId, newFolder);
+    setFiles(nextFiles);
+    localStorage.setItem('cloud_ide_workspace', JSON.stringify(nextFiles));
+  }, []);
 
   const handleDeleteNode = useCallback(
     (nodeId: string) => {
-      setTabs((prev) => prev.filter((t) => t.fileId !== nodeId));
-      if (activeTabId === nodeId) {
-        setActiveTabId(null);
+      const targetNode = findNodeById(filesRef.current, nodeId);
+      const idsToClose = targetNode ? collectSubtreeIds(targetNode) : new Set([nodeId]);
+
+      const remainingTabs = tabsRef.current.filter((t) => !idsToClose.has(t.fileId));
+      setTabs(remainingTabs);
+
+      if (activeTabId && idsToClose.has(activeTabId)) {
+        setActiveTabId(remainingTabs[0]?.id ?? null);
       }
-      setFiles((prev) => removeNode(prev, nodeId));
+
+      const nextFiles = removeNode(filesRef.current, nodeId);
+      setFiles(nextFiles);
+      localStorage.setItem('cloud_ide_workspace', JSON.stringify(nextFiles));
     },
     [activeTabId]
   );
@@ -258,35 +326,54 @@ export function App() {
     setFiles((prev) => collapseAllFolders(prev));
   }, []);
 
-  const handleRunCode = useCallback(async () => {
-    setSandboxStatus('Starting...');
-    try {
-      let containerId = activeContainerId;
-      if (!containerId) {
-        const spawnRes = await spawnContainer('default', 'node:20-alpine');
-        if (spawnRes?.success) {
-          containerId = spawnRes.data.id;
-          setActiveContainerId(containerId);
-        }
-      }
+  const appendOutputLine = useCallback((stream: OutputLogLine['stream'], text: string) => {
+    setOutputLines((prev) => [
+      ...prev,
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, stream, text },
+    ]);
+  }, []);
 
-      if (containerId) {
-        setSandboxStatus('Active');
-        const filename = activeFile?.name || 'index.ts';
-        const isPython = filename.endsWith('.py');
-        const cmd = isPython ? ['python', filename] : ['node', filename];
-        const execRes = await executeInContainer(containerId, cmd);
-        if (execRes?.success) {
-          alert(`Sandbox Execution Result:\n\n${execRes.data.stdout || execRes.data.stderr}`);
-        }
-      } else {
-        setSandboxStatus('Standby');
-        alert('Could not connect to sandbox backend. Make sure the server is running on port 5000.');
-      }
-    } catch {
-      setSandboxStatus('Standby');
+  const handleRunCode = useCallback(async () => {
+    if (!activeFile) {
+      return;
     }
-  }, [activeContainerId, activeFile]);
+
+    setIsTerminalOpen(true);
+    setActiveDockTab('output');
+    setIsRunningScript(true);
+    setLastRunDurationMs(null);
+    setOutputLines([]);
+    setSandboxStatus('Running...');
+
+    const streamed = await runWorkspaceStream(filesRef.current, activeFile.path, (event) => {
+      if (event.type === 'start') {
+        setSandboxStatus('Active');
+        appendOutputLine('info', `[Running] ${event.target} (${event.runtime})`);
+      } else if (event.type === 'compile') {
+        appendOutputLine('info', `[Compiled] ${event.target} in ${event.durationMs}ms`);
+      } else if (event.type === 'stdout') {
+        appendOutputLine('stdout', event.data);
+      } else if (event.type === 'stderr') {
+        appendOutputLine('stderr', event.data);
+      } else if (event.type === 'exit') {
+        setLastRunDurationMs(event.durationMs);
+        appendOutputLine('info', `[Exited] code ${event.exitCode} in ${event.durationMs}ms`);
+      }
+    });
+
+    if (!streamed) {
+      setSandboxStatus('Active');
+      appendOutputLine('info', `[Running] ${activeFile.path} (browser worker fallback)`);
+      const result = await runInBrowserSandbox(activeFile.content || '', activeFile.name);
+      if (result.stdout) appendOutputLine('stdout', result.stdout);
+      if (result.stderr) appendOutputLine('stderr', result.stderr);
+      setLastRunDurationMs(result.durationMs);
+      appendOutputLine('info', `[Exited] code ${result.exitCode} in ${result.durationMs}ms`);
+    }
+
+    setIsRunningScript(false);
+    setSandboxStatus('Standby');
+  }, [activeFile, appendOutputLine]);
 
   return (
     <div className="ide-container">
@@ -297,6 +384,7 @@ export function App() {
         onRun={handleRunCode}
         onToggleTerminal={() => setIsTerminalOpen((prev) => !prev)}
         isTerminalOpen={isTerminalOpen}
+        serverOnline={serverOnline}
       />
 
       <div className="ide-main-body">
@@ -325,6 +413,7 @@ export function App() {
             <CodeEditor
               fileId={activeFile?.id || null}
               filename={activeFile?.name || ''}
+              filePath={activeFile?.path || ''}
               code={activeFile?.content || ''}
               language={activeFile?.language || 'plaintext'}
               onChange={handleCodeChange}
@@ -336,8 +425,16 @@ export function App() {
           <TerminalPanel
             isOpen={isTerminalOpen}
             isMaximized={isTerminalMaximized}
+            activeDockTab={activeDockTab}
+            onSelectDockTab={setActiveDockTab}
+            outputLines={outputLines}
+            isRunningScript={isRunningScript}
+            lastRunDurationMs={lastRunDurationMs}
+            onClearOutput={() => {
+              setOutputLines([]);
+              setLastRunDurationMs(null);
+            }}
             workspaceId="default"
-            containerId={activeContainerId}
             onToggleMaximize={() => setIsTerminalMaximized((prev) => !prev)}
             onClose={() => setIsTerminalOpen(false)}
           />

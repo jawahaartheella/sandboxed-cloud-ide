@@ -537,17 +537,30 @@ input {
 .terminal-tabs {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 14px;
+  height: 100%;
 }
 
 .terminal-tab {
   display: flex;
   align-items: center;
   gap: 6px;
+  height: 100%;
+  padding: 0 4px;
   font-size: 11px;
   font-weight: 600;
+  color: #858585;
+  cursor: pointer;
+  border-bottom: 1px solid transparent;
+}
+
+.terminal-tab:hover {
   color: #cccccc;
-  cursor: default;
+}
+
+.terminal-tab.active {
+  color: #ffffff;
+  border-bottom: 1px solid #007acc;
 }
 
 .terminal-tag {
@@ -631,4 +644,40 @@ input {
 .terminal-canvas-wrapper .xterm-viewport {
   background-color: #181818 !important;
 }
+
+.output-log-viewer {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 12px;
+  background-color: #181818;
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.45;
+  user-select: text;
+}
+
+.output-empty-notice {
+  color: #707070;
+  font-size: 12px;
+}
+
+.output-line {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+}
+
+.output-line.stdout {
+  color: #d4d4d4;
+}
+
+.output-line.stderr {
+  color: #f48771;
+}
+
+.output-line.info {
+  color: #858585;
+}
+
 

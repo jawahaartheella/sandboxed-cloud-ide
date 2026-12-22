@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   ChevronRight,
   ChevronDown,
@@ -34,14 +34,19 @@ export const FileTree: React.FC<FileTreeProps> = ({
   const [isCreating, setIsCreating] = useState<'file' | 'folder' | null>(null);
   const [creationParentId, setCreationParentId] = useState<string | null>(null);
   const [newItemName, setNewItemName] = useState('');
+  const submittingRef = useRef(false);
 
   const handleStartCreation = (type: 'file' | 'folder', parentId: string | null = null) => {
+    submittingRef.current = false;
     setIsCreating(type);
     setCreationParentId(parentId);
     setNewItemName('');
   };
 
   const handleFinishCreation = () => {
+    if (submittingRef.current || !isCreating) return;
+    submittingRef.current = true;
+
     const trimmed = newItemName.trim();
     if (trimmed) {
       if (isCreating === 'file') {
@@ -59,6 +64,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
     if (e.key === 'Enter') {
       handleFinishCreation();
     } else if (e.key === 'Escape') {
+      submittingRef.current = true;
       setIsCreating(null);
       setCreationParentId(null);
       setNewItemName('');
@@ -136,7 +142,6 @@ export const FileTree: React.FC<FileTreeProps> = ({
             </div>
           </div>
 
-          {/* Creation input inside folder */}
           {isCreating && creationParentId === node.id && (
             <div
               className="tree-node creation-input-row"
@@ -198,7 +203,6 @@ export const FileTree: React.FC<FileTreeProps> = ({
       </div>
 
       <div className="tree-content">
-        {/* Creation input at root */}
         {isCreating && creationParentId === null && (
           <div className="tree-node creation-input-row" style={{ paddingLeft: '14px' }}>
             <span className="node-icon">

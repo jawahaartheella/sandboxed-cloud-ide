@@ -1,4 +1,3 @@
-import { Server as HttpServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { ptyManager } from '../services/ptyManager';
 
@@ -15,11 +14,8 @@ function sendJson(ws: WebSocket, payload: Record<string, unknown>): void {
   }
 }
 
-export function setupTerminalWebSocket(server: HttpServer): WebSocketServer {
-  const wss = new WebSocketServer({
-    server,
-    path: '/ws/terminal',
-  });
+export function createTerminalWebSocketServer(): WebSocketServer {
+  const wss = new WebSocketServer({ noServer: true });
 
   wss.on('connection', (ws, req) => {
     const requestUrl = new URL(req.url || '/ws/terminal', 'http://localhost');
@@ -97,6 +93,6 @@ export function setupTerminalWebSocket(server: HttpServer): WebSocketServer {
     ws.on('error', cleanup);
   });
 
-  console.log('[WebSocket] Terminal gateway mounted at /ws/terminal');
+  console.log('[WebSocket] Terminal gateway ready at /ws/terminal');
   return wss;
 }

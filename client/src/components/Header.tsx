@@ -8,6 +8,7 @@ interface HeaderProps {
   onRun?: () => void;
   onToggleTerminal?: () => void;
   isTerminalOpen?: boolean;
+  serverOnline?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -17,6 +18,7 @@ export const Header: React.FC<HeaderProps> = ({
   onRun,
   onToggleTerminal,
   isTerminalOpen = false,
+  serverOnline = false,
 }) => {
   return (
     <header className="ide-header">
@@ -51,7 +53,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             className={`header-action-btn terminal-toggle-btn ${isTerminalOpen ? 'active' : ''}`}
             onClick={onToggleTerminal}
-            title="Toggle Integrated Terminal (`)"
+            title="Toggle Integrated Terminal"
           >
             <TerminalIcon size={14} />
             <span>Terminal</span>
@@ -61,8 +63,8 @@ export const Header: React.FC<HeaderProps> = ({
 
       <div className="header-right">
         <div className="sync-status">
-          <CheckCircle2 size={13} style={{ color: '#4ec9b0' }} />
-          <span>Local Sync</span>
+          <CheckCircle2 size={13} style={{ color: serverOnline ? '#4ec9b0' : '#ffd700' }} />
+          <span>{serverOnline ? 'Server Ready' : 'Local Sync'}</span>
         </div>
 
         <button

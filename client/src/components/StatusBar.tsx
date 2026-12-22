@@ -23,7 +23,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       <div className="status-left">
         <div className="status-item branch-item" title="Current git branch">
           <GitBranch size={12} />
-          <span>week1</span>
+          <span>week3</span>
         </div>
         <div className="status-item sandbox-status" title="Docker Sandbox status">
           <span
