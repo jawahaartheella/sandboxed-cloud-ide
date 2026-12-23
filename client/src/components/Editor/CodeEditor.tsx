@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import { lspClient } from '../../services/lspClient';
+import { collabClient, type PeerPresence } from '../../services/collabClient';
 
 interface CodeEditorProps {
   fileId: string | null;
@@ -8,6 +9,7 @@ interface CodeEditorProps {
   filePath?: string;
   code: string;
   language: string;
+  remotePeers?: PeerPresence[];
   onChange: (newCode: string) => void;
   onSave: () => void;
   onCursorChange?: (line: number, column: number) => void;
@@ -29,16 +31,19 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   filePath = '',
   code,
   language,
+  remotePeers = [],
   onChange,
   onSave,
   onCursorChange,
 }) => {
   const editorRef = useRef<StandaloneEditor | null>(null);
   const monacoRef = useRef<MonacoNamespace | null>(null);
+  const decorationsRef = useRef<string[]>([]);
   const onSaveRef = useRef(onSave);
   const onCursorChangeRef = useRef(onCursorChange);
   const docVersionRef = useRef(1);
   const changeTimerRef = useRef<number | null>(null);
+  const isApplyingRemoteRef = useRef(false);
 
   const activeUri = fileId ? toLspUri(filePath, filename) : '';
   const activeUriRef = useRef(activeUri);
@@ -62,6 +67,53 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
     };
   }, [activeUri, language]);
+
+  useEffect(() => {
+    if (!fileId) return;
+    collabClient.syncOrSeedFile(fileId, codeRef.current);
+    collabClient.updateAwareness(fileId, 1, 1);
+  }, [fileId]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || !fileId) return;
+    const currentValue = editor.getValue();
+    if (currentValue !== code) {
+      isApplyingRemoteRef.current = true;
+      const model = editor.getModel();
+      if (model) {
+        const position = editor.getPosition();
+        editor.executeEdits('collab-remote', [
+          {
+            range: model.getFullModelRange(),
+            text: code,
+          },
+        ]);
+        if (position) {
+          editor.setPosition(position);
+        }
+      }
+      isApplyingRemoteRef.current = false;
+    }
+  }, [code, fileId]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco || !fileId) return;
+
+    const sameFilePeers = remotePeers.filter((p) => p.activeFileId === fileId);
+    const nextDecorations = sameFilePeers.map((peer) => ({
+      range: new monaco.Range(peer.line, peer.column, peer.line, peer.column + 1),
+      options: {
+        className: 'remote-peer-cursor',
+        hoverMessage: { value: `**${peer.name}** (collaborator)` },
+        afterContentClassName: 'remote-peer-badge',
+      },
+    }));
+
+    decorationsRef.current = editor.deltaDecorations(decorationsRef.current, nextDecorations);
+  }, [remotePeers, fileId]);
 
   useEffect(() => {
     const unsubscribe = lspClient.onDiagnostics((uri, diagnostics) => {
@@ -99,6 +151,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
     editor.onDidChangeCursorPosition((e: { position: { lineNumber: number; column: number } }) => {
       onCursorChangeRef.current?.(e.position.lineNumber, e.position.column);
+      if (fileId) {
+        collabClient.updateAwareness(fileId, e.position.lineNumber, e.position.column);
+      }
     });
 
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
@@ -207,9 +262,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         width="100%"
         path={filePath || filename}
         language={language}
-        value={code}
+        defaultValue={code}
         theme="vs-dark"
         onChange={(val) => {
+          if (isApplyingRemoteRef.current) return;
           const updated = val ?? '';
           onChange(updated);
 

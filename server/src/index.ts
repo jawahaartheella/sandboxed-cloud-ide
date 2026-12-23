@@ -11,6 +11,7 @@ import { containerManager } from './services/containerManager';
 import { ptyManager } from './services/ptyManager';
 import { createTerminalWebSocketServer } from './websockets/terminalGateway';
 import { createLspWebSocketServer } from './websockets/lspGateway';
+import { createCollabWebSocketServer, getActiveCollabRoomCount } from './websockets/collabGateway';
 
 dotenv.config();
 
@@ -27,6 +28,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     service: 'sandboxed-cloud-ide-server',
     dockerAvailable: containerManager.isAvailable(),
     activeTerminalSessions: ptyManager.getActiveCount(),
+    activeCollabRooms: getActiveCollabRoomCount(),
   });
 });
 
@@ -45,6 +47,7 @@ async function startServer() {
   const server = http.createServer(app);
   const terminalWss = createTerminalWebSocketServer();
   const lspWss = createLspWebSocketServer();
+  const collabWss = createCollabWebSocketServer();
 
   server.on('upgrade', (request, socket, head) => {
     const pathname = new URL(request.url || '/', 'http://localhost').pathname;
@@ -56,6 +59,10 @@ async function startServer() {
     } else if (pathname === '/ws/lsp') {
       lspWss.handleUpgrade(request, socket, head, (ws) => {
         lspWss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/ws/collab') {
+      collabWss.handleUpgrade(request, socket, head, (ws) => {
+        collabWss.emit('connection', ws, request);
       });
     } else {
       socket.destroy();

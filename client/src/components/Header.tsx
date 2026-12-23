@@ -1,5 +1,5 @@
-import React from 'react';
-import { Play, Save, User, CheckCircle2, Terminal as TerminalIcon } from 'lucide-react';
+import React, { useState } from 'react';
+import { Play, Save, User, Users, CheckCircle2, Terminal as TerminalIcon } from 'lucide-react';
 
 interface HeaderProps {
   onSave: () => void;
@@ -9,6 +9,8 @@ interface HeaderProps {
   onToggleTerminal?: () => void;
   isTerminalOpen?: boolean;
   serverOnline?: boolean;
+  roomId?: string;
+  peerCount?: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -19,13 +21,28 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleTerminal,
   isTerminalOpen = false,
   serverOnline = false,
+  roomId = 'workspace-default',
+  peerCount = 1,
 }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleShareRoom = async () => {
+    const shareUrl = `${window.location.origin}/?room=${encodeURIComponent(roomId)}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      alert(`Share this URL to pair-program:\n${shareUrl}`);
+    }
+  };
+
   return (
     <header className="ide-header">
       <div className="header-left">
         <div className="app-badge">
           <span className="app-title">CloudIDE</span>
-          <span className="workspace-badge">workspace-default</span>
+          <span className="workspace-badge">{roomId}</span>
         </div>
       </div>
 
@@ -62,6 +79,15 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="header-right">
+        <button
+          className={`header-action-btn collab-btn ${peerCount > 1 ? 'live' : ''}`}
+          onClick={handleShareRoom}
+          title="Copy live Yjs collaboration room link"
+        >
+          <Users size={13} style={{ color: peerCount > 1 ? '#4ec9b0' : '#adadad' }} />
+          <span>{copied ? 'Link Copied!' : `Collab (${peerCount})`}</span>
+        </button>
+
         <div className="sync-status">
           <CheckCircle2 size={13} style={{ color: serverOnline ? '#4ec9b0' : '#ffd700' }} />
           <span>{serverOnline ? 'Server Ready' : 'Local Sync'}</span>

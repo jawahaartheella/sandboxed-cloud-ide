@@ -680,4 +680,19 @@ input {
   color: #858585;
 }
 
+.remote-peer-cursor {
+  border-left: 2px solid #4ec9b0;
+  background-color: rgba(78, 201, 176, 0.14);
+}
+
+.remote-peer-badge {
+  border-left: 2px solid #4ec9b0;
+}
+
+.header-action-btn.collab-btn.live {
+  border-color: #2d7362;
+  color: #e2f7f2;
+}
+
+
 

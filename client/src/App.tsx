@@ -10,6 +10,7 @@ import { initialWorkspaceFiles } from './initialWorkspace';
 import { getLanguageFromFilename } from './utils/fileIcons';
 import { checkServerHealth, runWorkspaceStream } from './services/api';
 import { runInBrowserSandbox } from './services/browserRunner';
+import { collabClient, type PeerPresence } from './services/collabClient';
 
 function findNodeById(nodes: FileNode[], id: string): FileNode | null {
   for (const node of nodes) {
@@ -154,6 +155,12 @@ export function App() {
   const [outputLines, setOutputLines] = useState<OutputLogLine[]>([]);
   const [isRunningScript, setIsRunningScript] = useState(false);
   const [lastRunDurationMs, setLastRunDurationMs] = useState<number | null>(null);
+  const [peers, setPeers] = useState<PeerPresence[]>([]);
+
+  const roomId = useMemo(() => {
+    const param = new URLSearchParams(window.location.search).get('room');
+    return param && param.trim() ? param.trim() : 'workspace-default';
+  }, []);
 
   const filesRef = useRef(files);
   const tabsRef = useRef(tabs);
@@ -165,7 +172,19 @@ export function App() {
 
   useEffect(() => {
     checkServerHealth().then(setServerOnline);
-  }, []);
+
+    collabClient.connect(roomId);
+    const unsubPresence = collabClient.onPresenceChange(setPeers);
+    const unsubRemote = collabClient.onRemoteFileChange((fileId, remoteContent) => {
+      setFiles((prev) => updateNodeContent(prev, fileId, remoteContent));
+    });
+
+    return () => {
+      unsubPresence();
+      unsubRemote();
+      collabClient.disconnect();
+    };
+  }, [roomId]);
 
   useEffect(() => {
     const serializableTabs = tabs.map((tab) => ({ ...tab, isDirty: false }));
@@ -253,6 +272,7 @@ export function App() {
       setTabs((prev) =>
         prev.map((tab) => (tab.id === activeTab.id ? { ...tab, isDirty: true } : tab))
       );
+      collabClient.applyLocalEdit(activeTab.fileId, newCode);
     },
     [activeTab]
   );
@@ -375,6 +395,11 @@ export function App() {
     setSandboxStatus('Standby');
   }, [activeFile, appendOutputLine]);
 
+  const remotePeers = useMemo(
+    () => peers.filter((p) => p.clientId !== collabClient.getClientId()),
+    [peers]
+  );
+
   return (
     <div className="ide-container">
       <Header
@@ -385,6 +410,8 @@ export function App() {
         onToggleTerminal={() => setIsTerminalOpen((prev) => !prev)}
         isTerminalOpen={isTerminalOpen}
         serverOnline={serverOnline}
+        roomId={roomId}
+        peerCount={Math.max(1, peers.length)}
       />
 
       <div className="ide-main-body">
@@ -416,6 +443,7 @@ export function App() {
               filePath={activeFile?.path || ''}
               code={activeFile?.content || ''}
               language={activeFile?.language || 'plaintext'}
+              remotePeers={remotePeers}
               onChange={handleCodeChange}
               onSave={handleSave}
               onCursorChange={(line, column) => setCursorPos({ line, column })}
